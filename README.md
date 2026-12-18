@@ -1,3 +1,6 @@
+English version coming soon!
+
+The English README and detailed competition rules are currently being prepared. International participants are very welcome. Stay tuned!
 # FreeCell Challenge · 空当接龙算法挑战赛
 
 **给你一副完全摊开的 52 张牌，只看一次开局。你能用多短的时间算出解法？又能用多少次操作把牌收完？**
