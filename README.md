@@ -1,134 +1,133 @@
-English version coming soon!
+**English** · [简体中文](README.zh-CN.md)
 
-The English README and detailed competition rules are currently being prepared. International participants are very welcome. Stay tuned!
-# FreeCell Challenge · 空当接龙算法挑战赛
+# FreeCell Challenge
 
-**给你一副完全摊开的 52 张牌，只看一次开局。你能用多短的时间算出解法？又能用多少次操作把牌收完？**
+**You get one look at the starting layout of all 52 face-up cards. How quickly can you find a solution? How few moves can you use to clear the board?**
 
-这个项目起源于 Akari 和 Astra 的一场人机算法比赛。现在邀请大家用自己喜欢的语言写一个求解器，和仓库里的 C++ 基准实现 **Astra** 同场比较。欢迎从朴素 DFS 开始，也欢迎挑战状态压缩、启发式搜索和并行算法。
+This project started as a human-vs-AI algorithm contest between Akari and Astra. Now you can write a solver in any language and compete against **Astra**, the C++ reference implementation in this repository. Start with a basic DFS, or try state compression, heuristic search, or parallel algorithms. International participants are welcome.
 
-**当前开放本地练习和提交方案。** 仓库已提供两副公开样例、随机牌局基准测试和 Windows 11 实机操作程序。以下为比赛规则草案。统一裁判、隐藏评测集和正式排行榜尚未上线。
+**You can practice locally and submit your approach now.** The repository includes two public sample deals, benchmarks for random deals, and a program that plays the game on Windows 11. The competition rules below are a draft. The shared judge, hidden evaluation set, and official leaderboard are not yet available.
 
-[快速开始](#快速开始) · [比赛规则](#比赛规则) · [提交方式](#提交方式) · [算法练习笔记](#算法练习笔记) · [实机运行](#运行) · [MIT 许可证](LICENSE)
+[Quick Start](#quick-start) · [Competition Rules](#competition-rules) · [How to Submit](#how-to-submit) · [Algorithm Practice Notes](#algorithm-practice-notes) · [Running the Program](#running-the-program) · [MIT License](LICENSE)
 
-## 快速开始
+## Quick Start
 
-参加算法赛道只需要处理文本牌局。可以先在 Windows PowerShell 中运行 Astra，看看一副牌从输入到解法的完整过程。以下命令均不会操作鼠标。
+The algorithm tracks only require text-formatted deals. Start by running Astra in Windows PowerShell to see how it reads a deal and returns a solution. None of the commands below control the mouse.
 
 ```powershell
-# 已有 freecell.exe 时可跳过编译。编译需要 MSYS2 UCRT64 的 g++
+# Skip the build if freecell.exe is already available. Building requires g++ from MSYS2 UCRT64.
 .\build.cmd
 
-# 查看一副公开样例的解法，再从标准输入读入另一副
+# Solve one public sample deal, then read the other from standard input.
 .\freecell.exe solve example.txt --auto 1 --opt 0
 Get-Content fullscreen.txt | .\freecell.exe solve - --auto 1 --opt 0
 
-# 分别测试尽快返回首解、额外花时间缩短路线两种策略
+# Benchmark two strategies: return the first solution quickly, or spend extra time shortening it.
 .\freecell.exe bench 1000 --threads 8 --auto 1 --opt 0
 .\freecell.exe bench 1000 --threads 8 --auto 1 --opt 20
 ```
 
-输入见 [example.txt](example.txt) 和 [fullscreen.txt](fullscreen.txt)。每行是一列，从左到右共 8 列，前四列各 7 张，后四列各 6 张。每列从上往下读，**行末是露出的牌**。点数用 `A23456789TJQK` 表示，`T` 代表 10。花色 `C D S H` 依次是梅花、方块、黑桃、红桃。
+See [example.txt](example.txt) and [fullscreen.txt](fullscreen.txt) for the input format. Each line represents one column, with 8 columns listed from left to right. The first four contain 7 cards each, and the last four contain 6 each. Cards within each column are listed from top to bottom, **with the exposed card at the end of the line**. Ranks are written as `A23456789TJQK`, where `T` stands for 10. Suits `C D S H` stand for clubs, diamonds, spades, and hearts, respectively.
 
-求解器返回一串有序的移动，每步写明来源、目标和张数。列用 `1–8`，暂存格用 `a–d`，目标区用 `H`。例如，[example.txt](example.txt) 有这样一种开局走法。
+The solver returns an ordered sequence of moves, each with a source, destination, and card count. Columns are labeled `1–8`, free cells `a–d`, and the foundations `H`. Here is one possible opening for [example.txt](example.txt).
 
-| 步骤 | 移动 | 结果 |
+| Step | Move | Result |
 |---|---|---|
-| 1 | `6 -> a` | 把梅花 9 移到暂存格 a |
-| 2 | `6 -> b` | 把红桃 2 移到暂存格 b |
-| 3 | `6 -> c` | 移走黑桃 8，随后红桃 A、梅花 A 和暂存格里的红桃 2 自动收走 |
+| 1 | `6 -> a` | Move the 9 of clubs to free cell a. |
+| 2 | `6 -> b` | Move the 2 of hearts to free cell b. |
+| 3 | `6 -> c` | Move the 8 of spades away. The ace of hearts, ace of clubs, and 2 of hearts in the free cell then move to the foundations automatically. |
 
-这三步共计 **3 次主动操作**。Astra 输出中的 `x3` 表示一次移动三张，`(+3)` 表示这一步又触发了三张自动收牌。
+These three steps count as **3 explicit moves**. In Astra's output, `x3` means three cards were moved together, while `(+3)` means the move also triggered three automatic foundation moves.
 
-## 比赛规则
+## Competition Rules
 
-### 三个独立赛道
+### Three Independent Tracks
 
-| 赛道 | 比什么 | 如何计量 |
+| Track | Objective | Scoring |
 |---|---|---|
-| Speed · 求解速度 | 多快能交出完整解法 | 从收到完整牌局到返回完整移动序列的平均耗时，计入路线优化，不含截图、鼠标操作和裁判回放 |
-| Efficiency · 最少操作 | 平均用多少步通关 | 单张或一组合规移动均计 1 步，主动送入目标区计 1 步，自动收牌计 0 步 |
-| Ultimate · 实机竞速 | 多快能让游戏实际通关 | 在相同 Windows 11 游戏环境下，从触发开局截图到游戏显示胜利，包含识别、搜索、操作和动画 |
+| Speed · Solve time | Return a complete solution as quickly as possible. | Mean elapsed time from receipt of the complete deal to return of the complete move sequence. Includes move-sequence optimization; excludes screenshots, mouse input, and judge replay. |
+| Efficiency · Fewest moves | Complete deals in as few moves as possible on average. | A legal move of one card or a group counts as 1 move. An explicit move to a foundation counts as 1 move; automatic foundation moves count as 0. |
+| Ultimate · Live-game speed | Win in the game as quickly as possible. | In the same Windows 11 game environment, elapsed time from triggering the initial screenshot to the game displaying a win. Includes recognition, search, input, and animations. |
 
-每个赛道先按**成功局数从多到少**排名，成功局数相同再比较成功局的平均耗时或步数，越低越好。两项相同则并列。计时赛道同时报告中位数、P95 和 P99，方便看出困难牌局拖慢了多少时间。
+Each track ranks entries first by **number of successful deals, highest first**. When that number is tied, the lower mean time or move count across successful deals wins. If both metrics are equal, the entries tie. Timed tracks also report the median, P95, and P99 so you can see how much harder deals slow down a run.
 
-### 牌局与计步
+### Deal Rules and Move Counting
 
-1. 开局 52 张牌全部正面朝上，4 个暂存格和 4 个目标区为空。将四种花色分别从 A 到 K 全部收进目标区即获胜。已收的牌不能取回。
-2. 每个暂存格只能放一张牌。非空列按红黑交替、点数递减叠放。空列可接任意单张或合法连续牌组。
-3. 一组牌必须从列底连续取出，组内红黑交替且点数逐张减一。**单步最多移动「移动前空闲暂存格数 + 1」张**，空列不增加容量。可以把空列当作中转站，分多步完成搬运。
-4. 两个离线赛道都允许指定目标，统一采用 `--auto 1`。每次主动移动后，反复检查各列和暂存格中露出的牌，直到没有牌可自动收走。满足同花色收牌顺序的 A 和 2 自动收走。对更高的牌，两种异色花色还必须都已收到前一级。例如，自动收走黑桃 5 需要黑桃、红桃和方块都已收到 4。
-5. 实机赛道以游戏实际结果为准。使用相同版本、主题、分辨率和单点移动设置。程序发完点击序列并不代表游戏已通关。
+1. All 52 cards start face up, and all 4 free cells and 4 foundations start empty. To win, build each suit from A through K on its foundation. Cards placed on a foundation cannot be taken back.
+2. Each free cell holds one card. In a nonempty column, stack cards in descending rank with alternating colors. An empty column can accept any single card or legal run.
+3. A run must be taken from the exposed end of a column, with alternating colors and ranks decreasing by one. **A single move can carry at most the number of free cells empty before the move plus 1 card.** Empty columns do not increase this limit. You can use an empty column as a staging area to move a run in several steps.
+4. Both offline tracks let you specify the destination and use `--auto 1`. After each explicit move, repeatedly check the exposed cards in the columns and free cells until no more cards can move to a foundation automatically. An A or 2 moves automatically if it is next in order for its suit. For higher ranks, the foundations of both opposite-color suits must also have reached the preceding rank. For example, the 5 of spades moves automatically only once the spades, hearts, and diamonds foundations have all reached 4.
+5. The live-game track uses the game's actual result. Use the same game version, theme, resolution, and single-click move setting. Sending the entire click sequence does not mean the game was won.
 
-### 公平性与复现
+### Fairness and Reproducibility
 
-- **只使用开局信息。** 离线赛道每局接收一次完整牌面。实机赛道只允许开局截图一次，之后按内部模型计算并模拟鼠标操作。不得中途读屏、读取游戏内存、调用游戏自带求解器或接受人工指引。
-- **禁止绕过求解。** 不得读取局号、反推发牌种子、按牌局查预存答案或调用远程求解服务。允许在当前局内缓存搜索状态。
-- **统一评测条件。** 同一轮使用相同牌局、硬件、线程上限、内存和单局时间预算，具体配置在赛前公布。正式评测使用未公开牌局。公开样例和本地 `bench` 结果用于练习及复现。
-- **逐局判定。** 离线解法必须能按规则完整回放。非法移动、超时、超出资源限制、崩溃或未完成均计失败。实机若遇到与选手程序无关的系统或网络弹窗，记录原因后重赛。
+- **Use only the starting layout.** Offline entries receive the complete layout once per deal. Live-game entries may take one screenshot at the start, then compute moves from their internal model and simulate mouse input. Do not read the screen again mid-game, read game memory, call the built-in solver, or accept human guidance.
+- **Do not bypass solving.** Do not read the deal number, reconstruct the deal seed, look up a precomputed answer for the deal, or call a remote solving service. You may cache search states within the current deal.
+- **Use the same evaluation conditions.** Each round uses the same deals, hardware, thread limit, memory allowance, and per-deal time budget. The exact configuration will be announced before the round. Official evaluation uses unpublished deals. The public samples and local `bench` results are for practice and reproduction.
+- **Judge each deal individually.** An offline solution must replay in full under the rules. Illegal moves, timeouts, resource-limit violations, crashes, and incomplete runs count as failures. In the live-game track, if a system or network pop-up unrelated to the entrant's program appears, record the reason and rerun the deal.
 
-## 提交方式
+## How to Submit
 
-欢迎通过 Pull Request 提交自己的实现，建议放在 `submissions/<参赛名>/<求解器名>/` 下。也可以先开 Issue 分享算法或讨论规则。提交时请附上以下内容。
+Submit your implementation in a pull request, preferably under `submissions/<entrant-name>/<solver-name>/`. You can also open an issue first to share your algorithm or discuss the rules. Include the following in your submission:
 
-- 参赛名、求解器名称、参赛赛道，以及一段核心算法说明。
-- 源码、依赖版本、构建和运行命令。请说明如何传入牌局、如何读取移动序列，并附一份公开样例的完整输出。
-- 本地测试环境和结果，包括 CPU、线程数、测试局数、成功局数、耗时或步数。使用随机策略时请提供复现方式。
+- Your entrant name, solver name, track, and a short explanation of the core algorithm.
+- Source code, dependency versions, and build and run commands. Explain how to pass in a deal and read the move sequence, and include the complete output for one public sample.
+- Your local test environment and results: CPU, thread count, number of deals tested, number of successful deals, and times or move counts. If you use a randomized strategy, explain how to reproduce the results.
 
-想从 Astra 入手，可以先读 [solver.hpp](solver.hpp) 中的 `solve`、`search` 和 `verify`，再看 [bench.hpp](bench.hpp) 怎样生成测试牌局并统计结果。当前 `bench` 直接调用 Astra，其他语言的实现请随提交提供自己的运行入口。
+To get started with Astra, read `solve`, `search`, and `verify` in [solver.hpp](solver.hpp), then see how [bench.hpp](bench.hpp) generates test deals and collects results. The current `bench` command calls Astra directly. If you submit an implementation in another language, include your own entry point.
 
-## 算法练习笔记
+## Algorithm Practice Notes
 
-下面是两个留待实现的想法。第一个研究怎样用更少的空间表示牌局，第二个研究怎样从收牌目标倒推出下一步。可以分开练习，最后再组合。现有程序的使用方法见[运行](#运行)。
+Here are two ideas to implement. The first explores how to represent a layout in less space. The second works backward from foundation goals to determine the next move. Try them separately before combining them. To use the existing program, see [Running the Program](#running-the-program).
 
-### 1. 利用红黑交替压缩牌组
+### 1. Compress Runs Using Alternating Colors
 
-只记首尾和首张颜色，能还原整组牌吗？
+Can you reconstruct an entire run from its endpoints and the color of its first card?
 
-对一段**红黑交替、点数逐张减一**的牌组，约定最上面被盖住的一端为首张，最下面露出的一端为末张。把 A 记作 1，K 记作 13。从首张开始，下标从 0 算起。
+For a run with **alternating colors and ranks decreasing by one**, call the top, covered end the first card and the bottom, exposed end the last card. Use 1 for A and 13 for K, and number positions from 0 starting at the first card.
 
-- 牌组长度为 `首张点数 - 末张点数 + 1`。
-- 第 `i` 张的点数为 `首张点数 - i`。偶数下标与首张同色，奇数下标与首张异色。
+- The run length is `first rank - last rank + 1`.
+- The rank at index `i` is `first rank - i`. Even indices have the same color as the first card; odd indices have the opposite color.
 
-**关键反例**是 `♠5 ♥4 ♣3` 和 `♠5 ♦4 ♣3`。两组连首尾的花色都相同。假设红桃已收到 3，方块只收到 2，移开 ♣3 后，♥4 可以进目标区，♦4 还要等 ♦3。只记首尾会把两个后续走法不同的局面合并。
+**The key counterexample** is `♠5 ♥4 ♣3` versus `♠5 ♦4 ♣3`. Even the suits at both ends match. Suppose the hearts foundation has reached 3 and the diamonds foundation has only reached 2. After moving ♣3 away, ♥4 can go to its foundation, but ♦4 still has to wait for ♦3. Storing only the endpoints would merge two states with different legal continuations.
 
-已知颜色后，花色只剩两种可能，每张再用 1 位即可区分。首尾点数各占 4 位，首张颜色占 1 位，最多 13 张牌的花色占 13 位，共 **22 位**。再用 3 位记录该列还剩几张未动过的初始牌，整列就有机会装进一个 `uint32_t`。初始牌序由所有搜索节点共享。
+Once you know a card's color, only two suits are possible, so 1 more bit per card distinguishes them. The endpoint ranks take 4 bits each, the first card's color takes 1 bit, and the suits of up to 13 cards take 13 bits, for **22 bits** total. Add 3 bits to record how many original cards in the column have never moved, and the entire column could fit in one `uint32_t`. All search nodes share the original card order.
 
-**练习**　先实现编码、解码、拆分和拼接。把一组牌在每个可能的位置拆开再拼回去，检查每张牌的点数和花色。再想一想，同一列如果有两种划分方式，怎样让它们得到相同的状态哈希？
+**Exercise.** Implement encoding, decoding, splitting, and concatenation. Split a run at every possible position and join it back together, checking every card's rank and suit. Then consider how two different partitions of the same column could produce the same state hash.
 
-### 2. 从 A 倒推移牌顺序
+### 2. Work Backward from the Aces
 
-为了收走这张牌，先要挪开谁？
+Which cards must move before this card can go to its foundation?
 
-开局先看四张 A。之后，每种花色只关注下一张能收的牌。选一个目标，沿着阻碍关系倒推所需条件，再从当前牌局正向执行合法移动。
+Start by looking at all four aces. From there, focus only on the next card due for each suit. Pick a goal, work backward through the blockers to identify what must happen first, and then execute legal moves forward from the current state.
 
-例如一列从上到下是 `♦A ♠7 ♥6 ♣5`。要收 ♦A，得先移开下面三张。它们恰好组成连续牌组，可以先把它们当作整体考虑。
+For example, suppose a column contains `♦A ♠7 ♥6 ♣5` from top to bottom. To move ♦A to its foundation, first clear the three cards below it. They happen to form a run, so start by considering them as a group.
 
-- **三个主要去处**　以 ♠7 为例，它可以接在 ♥8 或 ♦8 下面，也可以在 ♠6 已收走且自身露出后进入目标区。若想整组移到某张 8 上，还要检查目标是否露出、移动容量是否足够。
-- **继续倒推**　如果 ♥8 被盖住，就把“露出 ♥8”作为子目标。若两张 8 都难以利用，还可以尝试空列，或拆组后用暂存格周转。
-- **保留分支**　收走同一张 A 的不同走法，可能留下完全不同的桌面。遇到循环依赖时，检查当前递归路径上是否重复出现了相同的“局面 + 子目标”。每次自动收牌后都要更新目标。
+- **Three main destinations.** For example, ♠7 can go beneath ♥8 or ♦8, or to its foundation once ♠6 is already there and the card is exposed. To move the entire run onto an 8, also check that the destination is exposed and that the move capacity is sufficient.
+- **Keep working backward.** If ♥8 is covered, make exposing ♥8 a subgoal. If neither 8 is practical, try an empty column, or split the run and use free cells as staging space.
+- **Keep alternate branches.** Different routes to the same ace can leave very different layouts. To detect circular dependencies, check whether the same pair of state and subgoal already appears on the current recursion path. Update the goals after every automatic foundation move.
 
-这可以画成一棵**与或树**。收走一张牌要求它已露出、同花色前一张也已收走（A 除外），两个条件都要满足。要移开阻碍牌，则可以在多个可行去处中任选一个。
+You can draw this as an **AND-OR tree**. To move a card to its foundation, it must be exposed and the preceding card of the same suit must already be on that foundation (except for an ace). Both conditions must hold. To clear a blocker, any one of several legal destinations may work.
 
-**练习**　先写一个只负责露出指定 A 的搜索器，再扩展到整局。四个目标区只有 `14⁴ = 38,416` 种进度组合，为什么不能只用这四个数去重？试着构造两个收牌进度相同、可用暂存格不同的局面，再用小规模穷举检查剪枝是否漏解。
+**Exercise.** Start with a search that only exposes a specified ace, then extend it to a full deal. The four foundations have only `14⁴ = 38,416` possible progress combinations. Why can't you use just those four values to detect duplicate states? Try constructing two layouts with the same foundation progress but different numbers of available free cells, then use a small exhaustive search to check whether pruning misses any solutions.
 
-## 运行
+## Running the Program
 
-支持微软 Solitaire & Casual Games 的 1920 × 1080 全屏布局和之前的最大化布局。沿用绿色桌面、默认牌面和单点移动设置。程序只在按 F8 后截取一次初始牌面，识别 52 张牌。不读取局号、不推算种子、不读取游戏内存。
+The program supports the 1920 × 1080 fullscreen layout of Microsoft Solitaire & Casual Games and the earlier maximized layout. Use the green table, default card faces, and single-click moves. The program captures the starting layout once after you press F8 and recognizes all 52 cards. It does not read the deal number, infer the seed, or read game memory.
 
-### Windows 11 实机操作
+### Playing on Windows 11
 
-1. 在游戏中开启单点移动。双击 `play.cmd`，切回全屏游戏，等发牌动画结束后按 **F8**。每次启动只运行一局。`scan.cmd` 可单独预演，只输出解法。
-2. 程序在首次点击前释放截图资源，计算并校验整局的鼠标坐标和等待时间。执行时保持游戏窗口位置、尺寸不变，不要操作鼠标。
-3. 按住 **Esc** 或鼠标右键停止。失焦期间暂停输入，约 550 毫秒内未恢复前台则退出。搜索期间要等搜索结束才会检查停止键。
+1. Enable single-click moves in the game. Double-click `play.cmd`, return to the fullscreen game, and press **F8** after the deal animation ends. Each launch runs one deal. Use `scan.cmd` for a dry run that only prints the solution.
+2. Before the first click, the program releases the screenshot resources and calculates and validates the mouse coordinates and wait times for the entire deal. Keep the game window in the same position and at the same size, and do not touch the mouse while it runs.
+3. Hold **Esc** or the right mouse button to stop. Input pauses if the game loses focus. The program exits if the game does not return to the foreground within about 550 milliseconds. During search, it checks for the stop input only after the search finishes.
 
-程序不会查看中途牌面、重新规划或验证胜利。若游戏选了不同落点、自动收牌规则不符或漏掉点击，后续操作可能偏离计划。发现偏差时可手动停止。`last-run.txt` 在执行开始时覆盖，记录预测解法、各步输入坐标和计划等待时间。
+The program does not inspect the board mid-game, replan, or verify a win. If the game chooses a different destination, follows different automatic foundation rules, or misses a click, subsequent actions may diverge from the plan. Stop the program manually if you notice a mismatch. `last-run.txt` is overwritten at the start of execution and records the predicted solution, each step's input coordinates, and planned wait times.
 
-整组移动采用保守上限，每次最多移动「空闲暂存格数 + 1」张，空列不增加上限。执行前会逐张模拟把覆盖牌移入暂存格、移动首张牌、再依次放回。日志中 `free` 和 `max` 分别为该步前预计的空闲暂存格数和移动上限。若要只移动单张，可运行 `.\freecell.exe play --click --single`。
+Group moves use a conservative cap of the number of empty free cells plus 1 card. Empty columns do not raise the cap. Before executing a group move, the program simulates moving each covering card into a free cell, moving the first card of the run, and then moving the covering cards back in order. In the log, `free` and `max` are the predicted number of empty free cells and the move limit before that step, respectively. To move only one card at a time, run `.\freecell.exe play --click --single`.
 
-## 调速
+## Timing Settings
 
-在本目录打开 PowerShell，直接运行编译好的 `freecell.exe`。也可以修改 `play.cmd` 里的 `--interval` 数值。
+Open PowerShell in this directory and run the compiled `freecell.exe` directly. You can also change the value of `--interval` in `play.cmd`.
 
 ```powershell
 .\freecell.exe play --click --interval 270 --delay 34 --settle 14 --verbose
@@ -139,37 +138,36 @@ Get-Content fullscreen.txt | .\freecell.exe solve - --auto 1 --opt 0
 .\freecell.exe test "D:\path\fullscreen.png" --click
 ```
 
-| 参数 | 默认 | 含义 |
+| Option | Default | Description |
 |---|---:|---|
-| --interval | 270 | 每次操作后的基础等待毫秒数，范围 20 到 2000。连续点同列或有自动收牌时额外等待 |
-| --delay | 34 | 单点按住左键的毫秒数，拖动时为各阶段间隔 |
-| --settle | 14 | 单点时光标移到目标后、按下左键前的等待毫秒数 |
-| --threads | 8 | 并行搜索数，范围 1 到 12 |
-| --opt | 20 | 找到解后继续尝试缩短操作的毫秒数，0 表示尽快返回 |
-| --limit | 3000 | 单次求解的时间预算，另有节点和队列上限 |
-| --click | play 和 scan 默认开启 | 只点来源牌。预测优先收牌、叠牌、使用暂存格、移至空列 |
-| --drag | 离线默认 | 使用可指定目标的拖动方式 |
-| --single | 关闭 | 限制每步只移一张牌 |
-| --auto | 1 | 0 为手动收牌，1 为保守自动收牌，2 为更积极的安全收牌 |
-| --verbose | 关闭 | 显示识别代价、置信差和输入步骤 |
+| --interval | 270 | Base wait after each action, in milliseconds. Range: 20 to 2000. Adds extra time for consecutive clicks in the same column or automatic foundation moves. |
+| --delay | 34 | Time to hold the left mouse button for a single click, in milliseconds. For drag moves, the interval between stages. |
+| --settle | 14 | For single clicks, time between the cursor reaching its target and the left mouse button going down, in milliseconds. |
+| --threads | 8 | Number of parallel searches. Range: 1 to 12. |
+| --opt | 20 | Time in milliseconds to keep looking for a shorter move sequence after finding a solution. Use 0 to return as soon as possible. |
+| --limit | 3000 | Time budget for one solve. Node and queue limits also apply. |
+| --click | Enabled by default for play and scan | Click only the source card. Predicted priority: move to a foundation, stack onto another card, use a free cell, then move to an empty column. |
+| --drag | Offline default | Use drag moves to specify a destination. |
+| --single | Off | Limit each move to one card. |
+| --auto | 1 | 0 for manual foundation moves, 1 for conservative automatic foundation moves, and 2 for more aggressive safe foundation moves. |
+| --verbose | Off | Show recognition costs, confidence margins, and input steps. |
 
-三种启动方式都只在开局识别一次。下表时间单位为毫秒。
+All three launchers recognize the layout only once at the start of the deal. Times below are in milliseconds.
 
-| 启动文件 | 基础等待 | 左键按住 | 光标到位等待 |
+| Launcher | Base wait | Left-button hold | Cursor settle time |
 |---|---:|---:|---:|
-| `play-stable.cmd` 已实测 | 360 | 40 | 18 |
-| `play.cmd` 默认提速 | 270 | 34 | 14 |
-| `play-fast.cmd` 更快 | 245 | 12 | 2 |
+| `play-stable.cmd` (tested) | 360 | 40 | 18 |
+| `play.cmd` (faster default) | 270 | 34 | 14 |
+| `play-fast.cmd` (faster still) | 245 | 12 | 2 |
 
-## 实现和验证
+## Implementation and Verification
 
-- `vision.hpp` 定位八列白色上沿，按实测间距选择角标模板。运行时不需要原截图或牌局文本。
-- `solver.hpp` 先用最多约 80 毫秒搜索每列至多 8 张的路线，避免触发长列压缩。如果没有找到，再放宽列长，仍禁止从超过 8 张的列中移走整组牌。搜索有上限，未找到解不能证明死局，也不保证最短解。
-- `player.hpp` 按列长和预计自动收牌数预先生成输入计划。短列按正常间距点选，长列只点击预计仍在最下方单张牌内的位置。长列位置与动画时长均为估算。日志中的 `Longest column` 和 `sourceRows` 分别记录预计最长列和本次来源列的张数。
-- `bench` 使用独立随机洗牌，统计求解与规则回放时间。`test` 用两张原始样图之一和对应的 `fullscreen.txt` 或 `example.txt` 验证识别与预计算坐标。两者都不操作真实游戏。
-- 本机可用 MSYS2 UCRT64 的 g++ 运行 `.\build.cmd` 重新编译，目标处理器为 x86-64-v3。`train.cpp` 仅在需要更换模板时使用，加 `--fullscreen` 读取 `fullscreen.txt` 并重建全屏角标，否则用 `example.txt` 重建最大化角标。
+- `vision.hpp` locates the white top edges of the eight columns and selects card-corner templates based on measured spacing. The original screenshots and deal text are not required at runtime.
+- `solver.hpp` first spends up to about 80 milliseconds looking for a route with at most 8 cards per column, avoiding long-column compression. If it doesn't find a solution in that pass, it relaxes the column length limit but still disallows group moves out of columns with more than 8 cards. Search is bounded: failing to find a solution does not prove the deal is unsolvable, and the shortest solution is not guaranteed.
+- `player.hpp` prepares the input sequence in advance using column lengths and the predicted number of automatic foundation moves. It clicks short columns at the normal spacing. For long columns, it clicks only where it expects the point to fall on the single bottommost card. Long-column positions and animation durations are estimates. In the log, `Longest column` is the predicted length of the longest column, and `sourceRows` is the number of cards in the source column for that action.
+- `bench` uses independent random shuffles and measures solving and rule-replay times. `test` uses one of the two original sample images and the corresponding `fullscreen.txt` or `example.txt` to verify recognition and precalculated coordinates. Neither command controls the actual game.
+- To rebuild locally, run `.\build.cmd` with g++ from MSYS2 UCRT64. The target architecture is x86-64-v3. Use `train.cpp` only when replacing templates. Add `--fullscreen` to read `fullscreen.txt` and regenerate the fullscreen card-corner templates; otherwise it uses `example.txt` to regenerate the maximized-layout templates.
 
-## 许可证
+## License
 
-本项目的原创代码采用 [MIT 许可证](LICENSE)。欢迎学习、修改、分发和商用。分发代码副本或实质性部分时，请保留版权声明和许可声明。
-
+The original code in this project is licensed under the [MIT License](LICENSE). You are welcome to study, modify, distribute, and use it commercially. Retain the copyright and license notices when distributing copies or substantial portions of the code.
