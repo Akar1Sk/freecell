@@ -12,9 +12,9 @@ This project started as a human-vs-AI algorithm contest between Akari and Astra.
 
 ## Benchmark results
 
-All three solvers played the same 1,000 deals on one thread with explicit destinations and a limit of 50,000 expanded nodes per deal. [See the full results and reproduce the benchmark](#local-benchmarks).
+All five solvers ran on the same 1,000 deals using one thread, explicit destinations, and a limit of 50,000 expanded nodes per deal. Total time includes failed attempts. Median time covers solved deals only. [Reproduce the five-solver comparison](#five-solver-comparison).
 
-![From-Ace solved 952 deals with a median time of 0.625 ms. Packed used 52 bytes per node, down from Astra’s 188 bytes.](docs/benchmarks/results.en.png)
+![Direct + From-Ace solved 952 of 1,000 deals in 4.384 s total, with a median of 0.400 ms and 52 bytes per node.](docs/benchmarks/results.en.png)
 
 ## Quick Start
 
@@ -117,6 +117,22 @@ The benchmark rotates solver order and calls `search` directly with weight profi
 
 - **Memory** — Packing reduces board storage from 176 to 40 bytes and node size from 188 to 52 bytes. At 50,000 nodes that saves about 6.48 MiB, excluding the hash table, priority queue, and container overhead. Move and node counts matched Astra on every deal in both modes. Total runtime rose by about 4%.
 - **Speed** — With explicit destinations, from-ace cut total time by 58.7%. Across the 871 deals both solved, time fell from 7.50 to 3.29 seconds. It expanded fewer nodes on 599 deals, more on 271, and the same number on one. It missed 22 deals Astra solved.
+
+### Five-solver comparison
+
+Run `.\experiments.cmd` to build the benchmark. The chart above calls the `goals` strategy **From-Ace** and the `combo` strategy **Direct + From-Ace**.
+
+The [direct implementation](packed/direct.hpp) moves runs in packed form and optimizes hashing, scoring, and automatic collection. `direct` keeps Astra's search order. `combo` adds the same goal guidance as `goals`. Run `.\experiments.exe compare 1000` and repeat with `--click` for single-click simulation. This separate run rotated all five solvers on the same deals, so timings differ slightly from the earlier results.
+
+| Strategy | Per node | Explicit solves | Total / median | Click solves | Total / median |
+|---|---:|---:|---:|---:|---:|
+| Astra | 188 B | 893 | 17.054 s / 1.979 ms | 880 | 14.149 s / 1.317 ms |
+| packed | 52 B | 893 | 17.515 s / 2.050 ms | 880 | 14.635 s / 1.352 ms |
+| goals | 188 B | 952 | 6.882 s / 0.624 ms | 930 | 7.667 s / 0.569 ms |
+| direct | 52 B | 893 | 9.433 s / 1.136 ms | 880 | 7.665 s / 0.737 ms |
+| **combo** | **52 B** | **952** | **4.384 s / 0.400 ms** | **930** | **4.693 s / 0.356 ms** |
+
+Combo matched the node and move counts of goals on every deal in both modes. Total time fell by 36.3% and 38.8% respectively. These figures include all direct-state optimizations and do not isolate the cost of decoding. The live player's default strategy remains unchanged.
 
 ### 1. Compress Runs Using Alternating Colors
 
