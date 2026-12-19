@@ -254,7 +254,19 @@ inline int evaluate(const Board &b,const Weights &w,int depth){
     }
     return w.home*home-w.broken*broken+w.cell*free+w.empty*empty-w.buried*buried-w.depth*depth;
 }
-struct Node{Board b;int parent,depth;Move move;};
+// 实验版只替换节点存储或走法评分。默认策略仍保存完整牌面，不额外加分。
+struct Standard {
+    using State = Board;
+    static const Board& store(const Board& b) { return b; }
+    static const Board& load(const Board& b, const Board&) { return b; }
+    struct Guide {
+        explicit Guide(const Board&) {}
+        int bonus(Move) const { return 0; }
+    };
+};
+template<class Policy>
+struct SearchNode{typename Policy::State b;int parent,depth;Move move;};
+using Node=SearchNode<Standard>;
 struct Entry{
     int score,parent; Move move;
     bool operator<(const Entry& other)const{
@@ -266,6 +278,7 @@ struct Shared{
     atomic<int> best{1000000},stop;
     explicit Shared(int limit):stop(limit){}
 };
+template<class Policy=Standard>
 inline bool search(Board start,const Options &o,Shared &shared,int id,Result &out,size_t budget=180000){
     auto w=styles[id%size(styles)];
     if(id>=12){
@@ -273,7 +286,7 @@ inline bool search(Board start,const Options &o,Shared &shared,int id,Result &ou
         w.depth=3+(id/7)%9;
         w.home=4+(id/11)%23;
     }
-    deque<Node> nodes;
+    deque<SearchNode<Policy>> nodes;
     vector<Entry> heap;
     heap.reserve(4096);
     vector<Hash> seen(16384);
@@ -304,7 +317,7 @@ inline bool search(Board start,const Options &o,Shared &shared,int id,Result &ou
         auto e=heap.back();heap.pop_back();
         Board b=start;int depth=0;
         if(e.parent!=-1){
-            auto &p=nodes[e.parent];b=p.b;depth=p.depth+1;
+            auto &p=nodes[e.parent];b=Policy::load(p.b,start);depth=p.depth+1;
             b.play(e.move);b.collect(o.mode);
         }
         if(b.won()){
@@ -324,14 +337,16 @@ inline bool search(Board start,const Options &o,Shared &shared,int id,Result &ou
             return false;
         }
         if(depth>=shared.best+8)continue;
-        int parent=nodes.size();nodes.push_back({b,e.parent,depth,e.move});out.expanded++;
+        int parent=nodes.size();nodes.push_back({Policy::store(b),e.parent,depth,e.move});out.expanded++;
+        // 每个展开的父局面只算一次子目标，多个候选移动共享。
+        typename Policy::Guide guide(b);
         auto push=[&](int a,int d,int n){
             Move m{U(a),U(d),U(n)};
             if(!reachable(b,m,o))return;
             Board t=b;t.play(m);t.collect(o.mode);
             Hash h=hashBoard(t);
             if(!mark(h))return;
-            int score=t.won()?1000000:evaluate(t,w,depth+1);
+            int score=t.won()?1000000:evaluate(t,w,depth+1)+guide.bonus(m);
             if(w.noise)score+=int((h*(id*2+1))>>60)*w.noise/4;
             heap.push_back({score,parent,m});push_heap(heap.begin(),heap.end());
         };
@@ -380,6 +395,7 @@ inline int routeCost(Board b,const Plan &p,const Options &o){
     }
     return cost;
 }
+template<class Policy=Standard>
 inline Result solveLimited(Board start,const Options &o){
     Shared shared(o.limit);
     vector<Result> answers(o.threads);
@@ -389,7 +405,7 @@ inline Result solveLimited(Board start,const Options &o){
     Plan champion;
     auto worker=[&](int i){
         auto &answer=answers[i];
-        bool cap=search(start,o,shared,i,answer);
+        bool cap=search<Policy>(start,o,shared,i,answer);
         if(!o.opt)return cap;
         unsigned x=(i+1)*1009;
         while(ms(shared.start)<shared.stop.load()){
@@ -409,7 +425,7 @@ inline Result solveLimited(Board start,const Options &o){
             Shared local(shared.stop.load());
             local.start=shared.start;
             Result suffix;
-            search(mid,o,local,12+(x>>10)%100000,suffix,600);
+            search<Policy>(mid,o,local,12+(x>>10)%100000,suffix,600);
             answer.expanded+=suffix.expanded;
             if(suffix.plan.empty())continue;
             p.insert(p.end(),suffix.plan.begin(),suffix.plan.end());
@@ -421,7 +437,7 @@ inline Result solveLimited(Board start,const Options &o){
     for(int i=1;i<o.threads;i++)workers.emplace_back(worker,i);
     bool capped=worker(0);workers.clear();
     if(capped&&shared.best.load()==1000000&&ms(shared.start)<o.limit)
-        search(start,o,shared,0,answers[0],2500000);
+        search<Policy>(start,o,shared,0,answers[0],2500000);
     Result result;
     for(auto &a:answers){
         result.expanded+=a.expanded;
@@ -431,16 +447,17 @@ inline Result solveLimited(Board start,const Options &o){
     }
     result.elapsed=ms(shared.start);return result;
 }
+template<class Policy=Standard>
 inline Result solve(Board start,const Options &o){
     Options first=o;
     first.maxRows=8;
     first.limit=min(o.limit,80);
-    Result r=solveLimited(start,first);
+    Result r=solveLimited<Policy>(start,first);
     if(!r.plan.empty()||r.elapsed>=o.limit)return r;
     Options backup=o;
     backup.maxRows=20;
     backup.limit=max(1,o.limit-int(r.elapsed));
-    Result next=solveLimited(start,backup);
+    Result next=solveLimited<Policy>(start,backup);
     next.elapsed+=r.elapsed;next.expanded+=r.expanded;
     return next;
 }
