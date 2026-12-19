@@ -10,6 +10,12 @@ This project started as a human-vs-AI algorithm contest between Akari and Astra.
 
 [Quick Start](#quick-start) · [Competition Rules](#competition-rules) · [How to Submit](#how-to-submit) · [Algorithm Practice Notes](#algorithm-practice-notes) · [Running the Program](#running-the-program) · [MIT License](LICENSE)
 
+## Benchmark results
+
+All three solvers played the same 1,000 deals on one thread with explicit destinations and a limit of 50,000 expanded nodes per deal. [See the full results and reproduce the benchmark](#local-benchmarks).
+
+![From-Ace solved 952 deals with a median time of 0.625 ms. Packed used 52 bytes per node, down from Astra’s 188 bytes.](docs/benchmarks/results.en.png)
+
 ## Quick Start
 
 The algorithm tracks only require text-formatted deals. Start by running Astra in Windows PowerShell to see how it reads a deal and returns a solution. None of the commands below control the mouse.
