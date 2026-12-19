@@ -1,5 +1,6 @@
 #include "bench.hpp"
 #include "packed/packed.hpp"
+#include "packed/direct.hpp"
 #include "from-ace/goals.hpp"
 #include "packed/test.hpp"
 #include "from-ace/test.hpp"
@@ -7,6 +8,8 @@
 using namespace fc;
 using Packed = packed::Policy;
 using Goals = goals::Policy;
+using Direct = packed::Direct;
+using Combined = packed::Combined;
 
 // 统一评测首解。固定一种权重、同样的展开预算，不触发多线程竞速或二次搜索。
 // 这样不会因为某版先碰到 80 ms 实机保护线，就突然换到另一种列高限制。
@@ -71,21 +74,27 @@ void tryWeight(int count, const Options& o) {
     report<goals::Weighted<Weight>>("goals",stats);
 }
 
-void benchmark(int count, const Options& o, unsigned seed) {
-    mt19937 rng(seed); // 与 bench.hpp 相同的独立洗牌，三版拿到完全相同的 Board。
-    vector<Sample> stats[3];
+void benchmark(int count, const Options& o, unsigned seed, bool compare) {
+    mt19937 rng(seed);
+    vector<Sample> stats[5];
     using Runner = Sample(*)(const Board&, const Options&);
-    Runner run[] = {measure<Standard>,measure<Packed>,measure<Goals>};
+    Runner run[] = {measure<Standard>,measure<Packed>,measure<Goals>,measure<Direct>,measure<Combined>};
+    int variants = compare ? 5 : 3;
     int different = 0, common = 0, fewer = 0, more = 0;
     double base = 0, goals = 0;
     for (int i = 0; i < count; ++i) {
         Board b = deal(rng);
         // 轮换先后顺序，尽量平摊冷缓存和 CPU 频率变化。
-        for (int j = 0; j < 3; ++j) {
-            int k = (i+j)%3;
+        for (int j = 0; j < variants; ++j) {
+            int k = (i+j)%variants;
             stats[k].push_back(run[k](b,o));
         }
         auto a = stats[0].back(), p = stats[1].back(), g = stats[2].back();
+        if (compare) {
+            auto d = stats[3].back(), c = stats[4].back();
+            if (a.nodes != d.nodes || a.steps != d.steps || g.nodes != c.nodes || g.steps != c.steps)
+                throw runtime_error("Direct search differs on deal " + to_string(i));
+        }
         different += a.nodes != p.nodes || a.steps != p.steps;
         if (a.steps && g.steps) {
             ++common;
@@ -98,6 +107,10 @@ void benchmark(int count, const Options& o, unsigned seed) {
     report<Standard>("astra ",stats[0]);
     report<Packed>("packed",stats[1]);
     report<Goals>("goals ",stats[2]);
+    if (compare) {
+        report<Direct>("direct",stats[3]);
+        report<Combined>("combo ",stats[4]);
+    }
     cout << "packed different node/step counts=" << different
          << "  common=" << common << "  common_astra_ms=" << base << "  common_goals_ms=" << goals
          << "  goals_fewer_nodes=" << fewer << "  goals_more_nodes=" << more << endl;
@@ -117,6 +130,7 @@ template<class Policy>
 void checkPlan(Board start, const Options& o) {
     auto r = solve<Policy>(start,o);
     if (r.plan.empty() || !verify(start,r.plan,o)) throw runtime_error("Test replay failed");
+    packed::testDirect(start,r.plan,o.mode);
     Board b = start, mid = start;
     for (size_t i = 0; i < r.plan.size(); ++i) {
         if (i == r.plan.size()/2) mid = b;
@@ -143,19 +157,21 @@ int main(int argc,char** argv) try {
                 checkPlan<Standard>(b,o);
                 checkPlan<Packed>(b,o);
                 checkPlan<Goals>(b,o);
+                checkPlan<Direct>(b,o);
+                checkPlan<Combined>(b,o);
             }
             cout << file << " offline and click replays OK\n";
         }
         return 0;
     }
     if (argc < 3 || argc > 4 || (argc == 4 && string(argv[3]) != "--click"))
-        throw runtime_error("experiments test | bench/check/tune N | astra/packed/goals FILE [--click]");
+        throw runtime_error("experiments test | bench/check/compare/tune N | astra/packed/goals/direct/combo FILE [--click]");
     Options o;
     o.threads = 1;
     o.opt = 0;
     o.click = argc == 4;
     string mode = argv[1];
-    if (mode == "bench" || mode == "check" || mode == "tune") {
+    if (mode == "bench" || mode == "check" || mode == "compare" || mode == "tune") {
         int count = stoi(argv[2]);
         if (count < 1 || count > 1000000) throw runtime_error("Expected 1..1000000 deals");
         if (mode == "tune") {
@@ -164,13 +180,15 @@ int main(int argc,char** argv) try {
             tryWeight<24>(count,o);
             tryWeight<32>(count,o);
             tryWeight<48>(count,o);
-        } else benchmark(count,o,mode == "bench" ? 125 : 126);
+        } else benchmark(count,o,mode == "bench" ? 125 : 126,mode == "compare");
     } else {
         ifstream file(argv[2]);
         Board b = readBoard(string(argv[2]) == "-" ? cin : file);
         if (mode == "astra") solveFile<Standard>(b,o);
         else if (mode == "packed") solveFile<Packed>(b,o);
         else if (mode == "goals") solveFile<Goals>(b,o);
+        else if (mode == "direct") solveFile<Direct>(b,o);
+        else if (mode == "combo") solveFile<Combined>(b,o);
         else throw runtime_error("Unknown solver");
     }
 } catch (const exception& e) {

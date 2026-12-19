@@ -32,9 +32,23 @@ inline int parseCard(string s){
 }
 struct Move{ U from,to,n; };
 using Plan=vector<Move>;
+// 普通牌面和压缩牌面共用自动收牌判定，避免规则在两份实现间漂移。
+inline bool safeToCollect(const U* home,int c,int mode){
+    int r=rankOf(c),s=suit(c);
+    if(!mode||!c||home[s]+1!=r)return false;
+    int low=min(home[s^1],home[s^3]);
+    return r<=2||low>=r-1||(mode==2&&low>=r-2&&home[s^2]>=r-3);
+}
 struct Board{
     // At most six original cards under a descending run of length <= 13.
     U col[8][20]{}, len[8]{}, cell[4]{}, home[4]{};
+    int at(int a,int i)const{return col[a][i];}
+    int movable(int a,int cap)const{
+        if(a>=8)return 1;
+        int n=len[a],run=1;
+        while(run<min(n,cap)&&fits(col[a][n-run],col[a][n-run-1]))run++;
+        return run;
+    }
     int top(int i)const{return i<8?(len[i]?col[i][len[i]-1]:0):cell[i-8];}
     bool won()const{return home[0]+home[1]+home[2]+home[3]==52;}
     // Every group must be transferable using only the four temporary
@@ -67,10 +81,7 @@ struct Board{
     }
     // mode 0: explicit foundations, 1: conservative, 2: maximal safe.
     bool safe(int c,int mode)const{
-        int r=rankOf(c),s=suit(c);
-        if(!mode||!c||home[s]+1!=r)return false;
-        int low=min(home[s^1],home[s^3]);
-        return r<=2||low>=r-1||(mode==2&&low>=r-2&&home[s^2]>=r-3);
+        return safeToCollect(home,c,mode);
     }
     void collect(int mode,Plan *out=nullptr){
         if(!mode)return;
@@ -107,19 +118,19 @@ struct Options{
 };
 // Keep all piles at their normal pitch when possible. For difficult deals
 // allow long columns, but never target a buried strip in one of them.
-inline bool reachable(const Board &b,Move m,const Options &o){
+inline bool reachable(const auto &b,Move m,const Options &o){
     if(m.to<8 && b.len[m.to]+m.n>o.maxRows)return false;
     if(m.n>1&&(o.single||b.len[m.from]>8))return false;
     return true;
 }
 // A click identifies only a source and a stack length. Model the game's
 // destination preference. The full input sequence is determined before play.
-inline int clickTarget(const Board &b,int a,int n,bool emptyFirst){
+inline int clickTarget(const auto &b,int a,int n,bool emptyFirst){
     int c=b.top(a);
     if(n==1&&b.home[suit(c)]+1==rankOf(c))return 12;
     if(n>1){
         if(a>=8||n>b.len[a])return -1;
-        c=b.col[a][b.len[a]-n];
+        c=b.at(a,b.len[a]-n);
     }
     int empty=-1;
     for(int d=0;d<8;d++){
@@ -254,13 +265,15 @@ inline int evaluate(const Board &b,const Weights &w,int depth){
     }
     return w.home*home-w.broken*broken+w.cell*free+w.empty*empty-w.buried*buried-w.depth*depth;
 }
-// 实验版只替换节点存储或走法评分。默认策略仍保存完整牌面，不额外加分。
+// Context 由一次搜索共享。默认策略直接引用初始牌局，压缩直算版还会缓存前缀。
 struct Standard {
     using State = Board;
+    using Context = const Board&;
+    static const Board& initial(const Board& b,Context) { return b; }
     static const Board& store(const Board& b) { return b; }
     static const Board& load(const Board& b, const Board&) { return b; }
     struct Guide {
-        explicit Guide(const Board&) {}
+        explicit Guide(const auto&) {}
         int bonus(Move) const { return 0; }
     };
 };
@@ -309,15 +322,17 @@ inline bool search(Board start,const Options &o,Shared &shared,int id,Result &ou
         }
         seen[a]=h;used++;return true;
     };
+    typename Policy::Context context(start);
+    const auto& root=Policy::initial(start,context);
     mark(hashBoard(start));
     heap.push_back({0,-1,{}});
     while(!heap.empty()&&nodes.size()<budget&&heap.size()<1200000){
         if(!(out.expanded%64)&&ms(shared.start)>=shared.stop.load())return false;
         pop_heap(heap.begin(),heap.end());
         auto e=heap.back();heap.pop_back();
-        Board b=start;int depth=0;
+        auto b=root;int depth=0;
         if(e.parent!=-1){
-            auto &p=nodes[e.parent];b=Policy::load(p.b,start);depth=p.depth+1;
+            auto &p=nodes[e.parent];b=Policy::load(p.b,context);depth=p.depth+1;
             b.play(e.move);b.collect(o.mode);
         }
         if(b.won()){
@@ -343,7 +358,7 @@ inline bool search(Board start,const Options &o,Shared &shared,int id,Result &ou
         auto push=[&](int a,int d,int n){
             Move m{U(a),U(d),U(n)};
             if(!reachable(b,m,o))return;
-            Board t=b;t.play(m);t.collect(o.mode);
+            auto t=b;t.play(m);t.collect(o.mode);
             Hash h=hashBoard(t);
             if(!mark(h))return;
             int score=t.won()?1000000:evaluate(t,w,depth+1)+guide.bonus(m);
@@ -356,8 +371,7 @@ inline bool search(Board start,const Options &o,Shared &shared,int id,Result &ou
         for(int a=0;a<12;a++){
             int c=b.top(a);
             if(!c)continue;
-            int count=a<8?b.len[a]:1,run=1;
-            if(!o.single)while(run<min(count,cap)&&fits(b.col[a][count-run],b.col[a][count-run-1]))run++;
+            int count=a<8?b.len[a]:1,run=o.single?1:b.movable(a,cap);
             if(o.click){
                 for(int n=1;n<=run;n++){
                     int d=clickTarget(b,a,n,o.emptyFirst);
@@ -372,7 +386,7 @@ inline bool search(Board start,const Options &o,Shared &shared,int id,Result &ou
             for(int d=0;d<8;d++){
                 if(a==d||!b.len[d])continue;
                 int n=rankOf(b.top(d))-rankOf(c);
-                if(n>=1&&n<=run&&fits(n==1?c:b.col[a][count-n],b.top(d)))push(a,d,n);
+                if(n>=1&&n<=run&&fits(n==1?c:b.at(a,count-n),b.top(d)))push(a,d,n);
             }
             if(empty>=0)for(int n=run;n>=1;n--)
                 if(a>=8||count!=n)push(a,empty,n);

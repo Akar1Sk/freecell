@@ -2,21 +2,26 @@
 #include "../solver.hpp"
 
 namespace fc::goals {
+struct Position { U pile, row; };
+inline constexpr int defaultWeight = 32;
 // 从收牌条件向后找依赖，实际移动仍由原求解器正向生成。
 // 每次展开一个局面就重建一次。即使某一步触发了一长串自动收牌，也不会用到过期目标。
-template<int Weight>
+template<int Weight, class Layout = Board>
 struct GoalGuide {
-    struct Position { U pile, row; };
     struct Hint { int priority = 0, size = 0; };
     Position where[56];   // 只查询仍在桌上、尚未收走的牌
     Hint hint[12]{};
     bool visiting[56]{};  // 当前递归链；局面在本次递归内不变，所以只需用牌编号索引
-    const Board& b;
+    const Layout& b;
     int capacity;
 
-    explicit GoalGuide(const Board& board) : b(board), capacity(b.capacity()) {
-        for (U a = 0; a < 8; ++a)
-            for (U i = 0; i < b.len[a]; ++i) where[b.col[a][i]] = {a,i};
+    explicit GoalGuide(const Layout& board) : b(board), capacity(b.capacity()) {
+        if constexpr (requires { b.indexColumns(where); }) {
+            b.indexColumns(where);
+        } else {
+            for (U a = 0; a < 8; ++a)
+                for (U i = 0; i < b.len[a]; ++i) where[b.at(a,i)] = {a,i};
+        }
         for (U a = 8; a < 12; ++a) if (b.top(a)) where[b.top(a)] = {a,0};
         for (int s = 0; s < 4; ++s)
             if (b.home[s] < 13) expose(4 * (b.home[s] + 1) + s, Weight);
@@ -32,12 +37,12 @@ struct GoalGuide {
         int end = b.len[a] - 1, begin = end;
         int limit = b.len[a] > 8 ? 1 : capacity; // 与 reachable 的长列保护一致
         while (begin > row + 1 && end - begin + 1 < limit &&
-               fits(b.col[a][begin], b.col[a][begin-1])) --begin;
+               fits(b.at(a,begin), b.at(a,begin-1))) --begin;
         if (priority > hint[a].priority) hint[a] = {priority, end - begin + 1};
 
         // 搬 7S 时可以接 8D 或 8H。若已有一个可用，就不必再为另一个绕路。
         // K 上面没有更大点数。空列、暂存格、主动收牌等选项仍留给正向搜索。
-        int card = b.col[a][begin];
+        int card = b.at(a,begin);
         if (rankOf(card) == 13) return;
         int rank = rankOf(card) + 1;
         int red = (card & 1) ^ 1;
@@ -69,5 +74,5 @@ struct Weighted : Standard {
     using Guide = GoalGuide<Weight>;
 };
 // 根目标 32 分，接牌子目标 16 分，再下一层 8 分。更深的依赖留到下一次展开。
-using Policy = Weighted<32>;
+using Policy = Weighted<defaultWeight>;
 } // namespace fc::goals
